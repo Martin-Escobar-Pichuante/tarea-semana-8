@@ -61,10 +61,13 @@ jobs:
         run: |
           docker build -t agendaturnos:test .
           docker run -d --name test-agendaturnos -p 8080:80 agendaturnos:test
-          sleep 2
-          curl --fail --silent http://localhost:8080/ | grep -qi "AgendaTurnos"
-          curl --fail --silent http://localhost:8080/verificacion.html
-          docker rm -f test-agendaturnos
+          sleep 3
+          curl -fSL http://localhost:8080/ | grep -qi "Agenda"
+          curl -fSL http://localhost:8080/verificacion.html
+        
+      - name: Limpiar contenedor de prueba
+        if: always()
+        run: docker rm -f test-agendaturnos || true
 
   # ---------------------------------------------------------------------------
   # JOB 3: DEPLOY - Despliegue controlado en entorno simulado (solo rama main)

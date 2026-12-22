@@ -1,0 +1,100 @@
+# Nombre descriptivo del workflow en GitHub Actions
+name: CI/CD AgendaTurnos
+
+# Disparadores: se ejecuta ante cualquier push a main o al abrir/actualizar un Pull Request
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Permisos mínimos: el token solo necesita leer el contenido del repositorio
+permissions:
+  contents: read
+
+# Evita ejecuciones simultáneas sobre la misma rama o PR para no mezclar evidencias
+concurrency:
+  group: agendaturnos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # JOB 1: BUILD - Valida la configuración de infraestructura y construye la imagen
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build de imagen Docker
+    runs-on: ubuntu-latest
+    steps:
+      # Descarga el código del repositorio en el runner temporal
+      - name: Obtener código del repositorio
+        uses: actions/checkout@v4
+
+      # Verifica que el archivo docker-compose.yml (o compose.yaml) tenga sintaxis válida
+      - name: Validar configuración de Docker Compose
+        run: docker compose config
+
+      # Construye la imagen Docker de AgendaTurnos para comprobar que el Dockerfile funciona
+      - name: Construir imagen Docker
+        run: docker build --tag agendaturnos:${{ github.sha }} .
+
+  # ---------------------------------------------------------------------------
+  # JOB 2: TEST - Valida el contenido del portal y la ruta verificacion.html
+  # ---------------------------------------------------------------------------
+  test:
+    name: Pruebas de contenido y verificación
+    runs-on: ubuntu-latest
+    # Condición de avance: solo se ejecuta si el job 'build' finalizó con éxito
+    needs: build
+    steps:
+      - name: Obtener código del repositorio
+        uses: actions/checkout@v4
+
+      # Comprueba que existan los archivos mínimos requeridos en src/
+      - name: Verificar existencia de archivos del portal
+        run: |
+          test -f src/index.html
+          test -f src/styles.css
+          test -f src/verificacion.html
+
+      # Construye e inicia un contenedor temporal para probar las rutas HTTP reales
+      - name: Probar contenido y ruta verificacion.html en contenedor
+        run: |
+          docker build -t agendaturnos:test .
+          docker run -d --name test-agendaturnos -p 8080:80 agendaturnos:test
+          sleep 2
+          curl --fail --silent http://localhost:8080/ | grep -qi "AgendaTurnos"
+          curl --fail --silent http://localhost:8080/verificacion.html
+          docker rm -f test-agendaturnos
+
+  # ---------------------------------------------------------------------------
+  # JOB 3: DEPLOY - Despliegue controlado en entorno simulado (solo rama main)
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Despliegue controlado en desarrollo
+    runs-on: ubuntu-latest
+    # Puerta de calidad: depende de que 'test' haya pasado correctamente
+    needs: test
+    # Condición: solo se ejecuta ante un push directo/merge a main (no en Pull Requests)
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Obtener código del repositorio
+        uses: actions/checkout@v4
+
+      # Levanta el servicio en segundo plano usando Docker Compose
+      - name: Levantar servicio con Docker Compose
+        run: docker compose up -d --build
+
+      # Comprueba que el contenedor esté activo y muestra su estado
+      - name: Comprobar estado del servicio
+        run: |
+          sleep 3
+          docker compose ps
+
+      # Verifica operatividad real consultando la ruta de verificación en el puerto 8080
+      - name: Consultar ruta de verificación
+        run: curl --fail --show-error http://localhost:8080/verificacion.html
+
+      # Limpieza garantizada: detiene y elimina contenedores aunque falle un paso anterior
+      - name: Limpiar entorno simulado
+        if: always()
+        run: docker compose down --volumes

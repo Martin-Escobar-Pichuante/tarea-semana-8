@@ -1,0 +1,18 @@
+services:
+  agendaturnos:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: agendaturnos-web
+    ports:
+      # Publica el puerto 80 del contenedor en el puerto 8080 local
+      - "8080:80"
+    # Límite de recursos para simular el entorno de forma controlada
+    mem_limit: 128m
+    cpus: 0.50
+    # Rotación de logs para evitar crecimiento indefinido
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
